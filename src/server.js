@@ -2,81 +2,104 @@ const express = require('express');
 const mysql = require('mysql');
 
 const app = express();
-app.use(express.json());
 
-// VULNERABILITY 1: SQL Injection
-const db = mysql.createConnection({
-  host: 'localhost',
-  user: 'root',
-  password: 'password123', // VULNERABILITY 2: Hardcoded credentials
-  database: 'users_db',
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Max-Age', '86400');
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(200);
+  }
+  next();
 });
 
-// VULNERABILITY 3: SQL Injection in login
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('X-XSS-Protection', '1; mode=block');
+    res.setHeader('Content-Security-Policy', "default-src 'self'");
+    next();
+});
+
+app.use(express.json());
+
+const db = mysql.createConnection({
+  host: process.env.DB_HOST || 'localhost',
+  user: process.env.DB_USER || 'root',
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_DATABASE || 'users_db',
+});
+
 app.post('/login', (req, res) => {
   const { username, password } = req.body;
 
-  // Dangerous: Direct string concatenation in SQL query
-  const query = `SELECT * FROM users WHERE username = '${username}' AND password = '${password}'`;
+  if (!username || !password || typeof username !== 'string' || typeof password !== 'string' || username.length < 3 || password.length < 6) {
+    return res.status(400).json({ error: 'Invalid username or password format. Username must be at least 3 characters, password at least 6.' });
+  }
 
-  db.query(query, (err, results) => {
+  const query = 'SELECT id, username FROM users WHERE username = ? AND password = ?';
+  db.query(query, [username, password], (err, results) => {
     if (err) {
-      return res.status(500).json({ error: 'Database error' });
+      console.error('Database error during login:', err);
+      return res.status(500).json({ error: 'Authentication failed due to a server error.' });
     }
 
     if (results.length > 0) {
-      // VULNERABILITY 4: Sending sensitive data in response
       res.json({ success: true, user: results[0] });
     } else {
-      res.json({ success: false, message: 'Invalid credentials' });
+      res.status(401).json({ success: false, message: 'Invalid credentials' });
     }
   });
 });
 
-// VULNERABILITY 5: Missing input validation and SQL injection
 app.get('/user/:id', (req, res) => {
   const userId = req.params.id;
 
-  const query = `SELECT * FROM users WHERE id = ${userId}`;
+  if (!userId || isNaN(userId) || parseInt(userId) <= 0) {
+    return res.status(400).json({ error: 'Invalid user ID format. Must be a positive integer.' });
+  }
 
-  db.query(query, (err, results) => {
+  const query = 'SELECT id, username FROM users WHERE id = ?';
+  db.query(query, [parseInt(userId)], (err, results) => {
     if (err) {
-      return res.status(500).json({ error: 'Database error' });
+      console.error('Database error fetching user:', err);
+      return res.status(500).json({ error: 'Failed to retrieve user data.' });
     }
-    res.json(results);
+    if (results.length === 0) {
+        return res.status(404).json({ message: 'User not found.' });
+    }
+    res.json(results[0]);
   });
 });
 
-// VULNERABILITY 6: No authentication check
 app.delete('/user/:id', (req, res) => {
   const userId = req.params.id;
 
-  const query = `DELETE FROM users WHERE id = ${userId}`;
+  if (!userId || isNaN(userId) || parseInt(userId) <= 0) {
+    return res.status(400).json({ error: 'Invalid user ID format. Must be a positive integer.' });
+  }
 
-  db.query(query, (err, results) => {
+  const query = 'DELETE FROM users WHERE id = ?';
+  db.query(query, [parseInt(userId)], (err, results) => {
     if (err) {
-      return res.status(500).json({ error: 'Database error' });
+      console.error('Database error deleting user:', err);
+      return res.status(500).json({ error: 'Failed to delete user.' });
+    }
+    if (results.affectedRows === 0) {
+        return res.status(404).json({ message: 'User not found.' });
     }
     res.json({ message: 'User deleted successfully' });
   });
 });
 
-// VULNERABILITY 7: Eval usage (Remote Code Execution)
 app.post('/calculate', (req, res) => {
-  const { expression } = req.body;
-
-  try {
-    const result = eval(expression); // Dangerous!
-    res.json({ result });
-  } catch (error) {
-    res.status(400).json({ error: 'Invalid expression' });
-  }
+  res.status(501).json({ error: 'Calculation functionality is disabled for security reasons. Not implemented safely.' });
 });
 
-// VULNERABILITY 8: Missing CORS protection and security headers
 app.listen(3000, () => {
   console.log('Server running on port 3000');
-  console.log('Warning: This app contains intentional vulnerabilities for testing!');
+  console.log('Warning: This app contained intentional vulnerabilities for testing. Now some are fixed!');
 });
 
 module.exports = app;
